@@ -1,0 +1,6 @@
+{
+  "name": "IA Fragrance",
+  "description": "Luxury Haute Parfumerie House — Architectural Extraits de Parfum crafted in small batches.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
