@@ -3,8 +3,12 @@ import {
   ArrowDownUp,
   ArrowLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
   ImagePlus,
   Loader2,
+  Lock,
+  LogOut,
   Mail,
   MapPin,
   Package,
@@ -13,6 +17,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   User,
@@ -20,6 +25,14 @@ import {
   X,
 } from 'lucide-react';
 import type {OrderStatus} from '../services/orderService';
+import {
+  type AdminAuthMode,
+  fetchAdminAuthStatus,
+  loginAdminRequest,
+  logoutAdminRequest,
+  onAdminUnauthorized,
+  setupInitialAdminPasswordRequest,
+} from '../services/adminAuthService';
 import {
   ADMIN_ORDER_STATUSES,
   type AdminCustomerRecord,
@@ -104,6 +117,15 @@ function sumOrderQuantity(order: AdminOrderRecord): number {
 }
 
 export function AdminDashboard() {
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authMode, setAuthMode] = useState<AdminAuthMode>('env');
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [authPassword, setAuthPassword] = useState('');
+  const [authConfirmPassword, setAuthConfirmPassword] = useState('');
+  const [showAuthPassword, setShowAuthPassword] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [authSubmitting, setAuthSubmitting] = useState(false);
+
   const [activeTab, setActiveTab] = useState<'orders' | 'customers' | 'products'>('orders');
   const [orders, setOrders] = useState<AdminOrderRecord[]>([]);
   const [customers, setCustomers] = useState<AdminCustomerRecord[]>([]);
@@ -195,9 +217,108 @@ export function AdminDashboard() {
     [loadProductsData]
   );
 
+  const checkAuthSession = useCallback(async () => {
+    setAuthChecking(true);
+    setAuthError(null);
+    try {
+      const status = await fetchAdminAuthStatus();
+      setAuthMode(status.mode);
+      setIsAuthenticated(status.authenticated);
+    } catch (err) {
+      setAuthError(
+        err instanceof Error ? err.message : 'Unable to reach admin authentication service.'
+      );
+      setIsAuthenticated(false);
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
   useEffect(() => {
-    void loadDashboardData(false);
-  }, [loadDashboardData]);
+    void checkAuthSession();
+  }, [checkAuthSession]);
+
+  useEffect(() => {
+    return onAdminUnauthorized(() => {
+      setIsAuthenticated(false);
+      setOrders([]);
+      setCustomers([]);
+      setProducts([]);
+      setCounts(EMPTY_COUNTS);
+      setActiveOrder(null);
+      setAuthError('Your admin session expired or requires sign-in.');
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isAuthenticated) {
+      void loadDashboardData(false);
+    }
+  }, [isAuthenticated, loadDashboardData]);
+
+  const handleAdminSignIn = async (e: FormEvent) => {
+    e.preventDefault();
+    if (authSubmitting) return;
+    if (!authPassword.trim()) {
+      setAuthError('Please enter your admin password.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    setAuthError(null);
+    try {
+      const result = await loginAdminRequest(authPassword);
+      setAuthMode(result.mode);
+      setIsAuthenticated(true);
+      setAuthPassword('');
+      setAuthConfirmPassword('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Invalid admin password.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleAdminInitialSetup = async (e: FormEvent) => {
+    e.preventDefault();
+    if (authSubmitting) return;
+    const trimmed = authPassword.trim();
+    if (trimmed.length < 8) {
+      setAuthError('Please choose a password of at least 8 characters.');
+      return;
+    }
+    if (trimmed !== authConfirmPassword.trim()) {
+      setAuthError('Passwords do not match.');
+      return;
+    }
+
+    setAuthSubmitting(true);
+    setAuthError(null);
+    try {
+      const result = await setupInitialAdminPasswordRequest(trimmed);
+      setAuthMode(result.mode);
+      setIsAuthenticated(true);
+      setAuthPassword('');
+      setAuthConfirmPassword('');
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : 'Unable to save admin password.');
+    } finally {
+      setAuthSubmitting(false);
+    }
+  };
+
+  const handleAdminSignOut = async () => {
+    await logoutAdminRequest();
+    setIsAuthenticated(false);
+    setOrders([]);
+    setCustomers([]);
+    setProducts([]);
+    setCounts(EMPTY_COUNTS);
+    setActiveOrder(null);
+    setFeedback(null);
+    setError(null);
+    void checkAuthSession();
+  };
 
   useEffect(() => {
     return () => {
@@ -247,8 +368,8 @@ export function AdminDashboard() {
       setProductFormError('Please choose a JPG, PNG, or WebP image file.');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
-      setProductFormError('Image file must be 5 MB or smaller.');
+    if (file.size > 4.5 * 1024 * 1024) {
+      setProductFormError('Image file must be 4.5 MB or smaller.');
       return;
     }
 
@@ -567,23 +688,167 @@ export function AdminDashboard() {
               <span className="hidden sm:inline">Storefront</span>
             </a>
 
-            <button
-              type="button"
-              onClick={() => void loadDashboardData(true)}
-              disabled={refreshing || loading}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#E8B4BC] px-3.5 sm:px-4 py-2 text-xs font-semibold tracking-[0.12em] uppercase text-[#2D141C] transition-colors hover:bg-[#F5D6DD] disabled:opacity-60 whitespace-nowrap cursor-pointer"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{refreshing ? 'Refreshing' : 'Refresh'}</span>
-            </button>
+            {isAuthenticated && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void loadDashboardData(true)}
+                  disabled={refreshing || loading}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#E8B4BC] px-3.5 sm:px-4 py-2 text-xs font-semibold tracking-[0.12em] uppercase text-[#2D141C] transition-colors hover:bg-[#F5D6DD] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>{refreshing ? 'Refreshing' : 'Refresh'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => void handleAdminSignOut()}
+                  aria-label="Sign out of Admin"
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#F9E4EA]/25 px-3 py-2 text-xs font-medium tracking-[0.1em] uppercase text-[#F9E4EA] transition-colors hover:border-[#E8B4BC] hover:text-[#E8B4BC] whitespace-nowrap cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span className="hidden sm:inline">Sign Out</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+      {authChecking ? (
+        <main className="mx-auto flex min-h-[calc(100vh-64px)] max-w-md items-center justify-center px-4 py-12">
+          <div className="w-full rounded-3xl border border-[#EED8DF] bg-[#FFFDFC] p-8 text-center shadow-[0_18px_40px_-24px_rgba(145,70,92,0.2)]">
+            <Loader2 className="mx-auto h-7 w-7 animate-spin text-[#B5536B]" aria-hidden="true" />
+            <p className="mt-4 font-serif text-2xl text-[#3B1B24]">Verifying Admin Access</p>
+            <p className="mt-1.5 text-xs text-[#784E5A]">Checking server authentication state...</p>
+          </div>
+        </main>
+      ) : !isAuthenticated ? (
+        <main className="mx-auto flex min-h-[calc(100vh-64px)] max-w-md items-center justify-center px-4 py-12">
+          <form
+            onSubmit={authMode === 'setup_required' ? handleAdminInitialSetup : handleAdminSignIn}
+            className="w-full rounded-3xl border border-[#E3C1CB] bg-[#FFFDFC] p-6 sm:p-8 space-y-5 shadow-[0_22px_50px_-24px_rgba(145,70,92,0.24)]"
+          >
+            <div className="space-y-2 text-center">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-[#E3C1CB] bg-[#FDF0F3] text-[#B5536B]">
+                {authMode === 'setup_required' ? (
+                  <ShieldCheck className="h-6 w-6" aria-hidden="true" />
+                ) : (
+                  <Lock className="h-5 w-5" aria-hidden="true" />
+                )}
+              </div>
+              <h1 className="font-serif text-3xl font-normal text-[#3B1B24]">
+                {authMode === 'setup_required' ? 'Set Up Admin Access' : 'Admin Sign In'}
+              </h1>
+              <p className="text-xs leading-relaxed text-[#784E5A]">
+                {authMode === 'setup_required'
+                  ? 'Create an initial admin password to protect customer orders, customer details, and storefront products.'
+                  : 'Enter your IA Fragrance admin password to manage orders, customers, and products.'}
+              </p>
+            </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-red-800/30 bg-red-50 px-4 py-3 text-xs text-red-900"
+              >
+                {authError}
+              </div>
+            )}
+
+            <div className="space-y-4">
+              <div>
+                <label
+                  htmlFor="admin-auth-password"
+                  className="block text-xs font-semibold tracking-[0.1em] uppercase text-[#5C3641]"
+                >
+                  {authMode === 'setup_required' ? 'Choose Admin Password' : 'Admin Password'}
+                </label>
+                <div className="relative mt-1.5">
+                  <input
+                    id="admin-auth-password"
+                    type={showAuthPassword ? 'text' : 'password'}
+                    autoComplete={authMode === 'setup_required' ? 'new-password' : 'current-password'}
+                    required
+                    minLength={authMode === 'setup_required' ? 8 : 1}
+                    value={authPassword}
+                    onChange={(e) => setAuthPassword(e.target.value)}
+                    placeholder={
+                      authMode === 'setup_required'
+                        ? 'Minimum 8 characters'
+                        : 'Enter admin password'
+                    }
+                    className="w-full min-h-[46px] rounded-xl border border-[#E3C1CB] bg-[#FFF8F6] pl-3.5 pr-11 py-2.5 text-sm text-[#3B1B24] focus:border-[#B5536B] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAuthPassword((v) => !v)}
+                    aria-label={showAuthPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 inline-flex h-8 w-8 items-center justify-center rounded-lg text-[#784E5A] hover:text-[#3B1B24] cursor-pointer"
+                  >
+                    {showAuthPassword ? (
+                      <EyeOff className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {authMode === 'setup_required' && (
+                <div>
+                  <label
+                    htmlFor="admin-auth-confirm"
+                    className="block text-xs font-semibold tracking-[0.1em] uppercase text-[#5C3641]"
+                  >
+                    Confirm Admin Password
+                  </label>
+                  <input
+                    id="admin-auth-confirm"
+                    type={showAuthPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    required
+                    minLength={8}
+                    value={authConfirmPassword}
+                    onChange={(e) => setAuthConfirmPassword(e.target.value)}
+                    placeholder="Re-enter admin password"
+                    className="mt-1.5 w-full min-h-[46px] rounded-xl border border-[#E3C1CB] bg-[#FFF8F6] px-3.5 py-2.5 text-sm text-[#3B1B24] focus:border-[#B5536B] focus:outline-none"
+                  />
+                </div>
+              )}
+            </div>
+
+            <button
+              type="submit"
+              disabled={authSubmitting}
+              className="w-full min-h-[48px] inline-flex items-center justify-center gap-2 rounded-xl bg-[#B5536B] px-6 py-3 text-xs font-semibold tracking-[0.14em] uppercase text-white transition-colors hover:bg-[#3B1B24] disabled:opacity-60 cursor-pointer"
+            >
+              {authSubmitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>{authMode === 'setup_required' ? 'Saving...' : 'Signing In...'}</span>
+                </>
+              ) : (
+                <span>
+                  {authMode === 'setup_required' ? 'Save & Open Dashboard' : 'Sign In to Admin'}
+                </span>
+              )}
+            </button>
+
+            <p className="text-center text-[11px] leading-relaxed text-[#784E5A]">
+              Sessions stay protected server-side. For Netlify production, set{' '}
+              <code className="rounded bg-[#FDF0F3] px-1.5 py-0.5 text-[#3B1B24]">
+                ADMIN_PASSWORD
+              </code>{' '}
+              in your environment variables.
+            </p>
+          </form>
+        </main>
+      ) : (
+        <main className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
         {/* Error & Feedback Banners */}
         {error && (
           <div
@@ -1475,7 +1740,7 @@ export function AdminDashboard() {
                                 Upload Perfume Photo
                               </p>
                               <p className="text-[11px] text-[#784E5A]">
-                                JPG, PNG, or WebP up to 5 MB
+                                JPG, PNG, or WebP up to 4.5 MB
                               </p>
                             </div>
                           )}
@@ -1616,6 +1881,7 @@ export function AdminDashboard() {
           </div>
         )}
       </main>
+      )}
 
       {/* Delete Confirmation Dialog */}
       {deleteTarget && (

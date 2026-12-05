@@ -1,4 +1,5 @@
 import type {OrderItemRecord, OrderStatus} from './orderService';
+import {getAdminAuthHeaders, notifyAdminUnauthorizedIfNeeded} from './adminAuthService';
 
 export const ADMIN_ORDER_STATUSES: readonly OrderStatus[] = [
   'Pending',
@@ -72,7 +73,7 @@ async function readJsonSafely<T>(response: Response): Promise<Partial<T> & {erro
   if (!trimmed) return {};
   if (contentType.includes('text/html') || /^<(?:!doctype|html)/i.test(trimmed)) {
     return {
-      error: `Admin API returned HTML instead of JSON (HTTP ${response.status}). Ensure server.ts is serving /api/* routes.`,
+      error: `Admin API returned HTML instead of JSON (HTTP ${response.status}). Ensure API routes reach the backend.`,
     } as Partial<T> & {error?: string};
   }
   try {
@@ -90,12 +91,11 @@ export async function fetchAdminOrders(status?: OrderStatus): Promise<FetchAdmin
 
   const response = await fetch(`/api/admin/orders?${params.toString()}`, {
     method: 'GET',
-    headers: {
-      Accept: 'application/json',
-    },
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
     cache: 'no-store',
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await readJsonSafely<FetchAdminOrdersResponse>(response);
 
   if (!response.ok || !Array.isArray(data.orders)) {
@@ -128,12 +128,11 @@ export async function fetchAdminOrders(status?: OrderStatus): Promise<FetchAdmin
 export async function fetchAdminOrderDetail(orderId: string): Promise<AdminOrderDetailResponse> {
   const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
     method: 'GET',
-    headers: {
-      Accept: 'application/json',
-    },
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
     cache: 'no-store',
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await readJsonSafely<AdminOrderDetailResponse>(response);
 
   if (!response.ok || !data.order) {
@@ -156,12 +155,11 @@ export async function fetchAdminOrderDetail(orderId: string): Promise<AdminOrder
 export async function fetchAdminCustomers(): Promise<AdminCustomerRecord[]> {
   const response = await fetch('/api/admin/customers', {
     method: 'GET',
-    headers: {
-      Accept: 'application/json',
-    },
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
     cache: 'no-store',
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await readJsonSafely<{customers?: AdminCustomerRecord[]}>(response);
 
   if (!response.ok || !Array.isArray(data.customers)) {
@@ -179,12 +177,14 @@ export async function updateAdminOrderStatus(
 ): Promise<AdminOrderRecord> {
   const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}/status`, {
     method: 'PATCH',
-    headers: {
+    headers: getAdminAuthHeaders({
       'Content-Type': 'application/json',
-    },
+      Accept: 'application/json',
+    }),
     body: JSON.stringify({order_status: orderStatus}),
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await readJsonSafely<{order?: AdminOrderRecord}>(response);
 
   if (!response.ok || !data.order) {
@@ -199,8 +199,10 @@ export async function updateAdminOrderStatus(
 export async function deleteAdminOrder(orderId: string): Promise<string> {
   const response = await fetch(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
     method: 'DELETE',
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await readJsonSafely<{deletedId?: string}>(response);
 
   if (!response.ok || !data.deletedId) {

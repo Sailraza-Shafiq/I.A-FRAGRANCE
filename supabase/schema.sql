@@ -248,3 +248,16 @@ VALUES (
 )
 ON CONFLICT (id) DO NOTHING;
 
+-- 8. Server-Only Admin Credentials Store (used only if ADMIN_PASSWORD env var is unset)
+CREATE TABLE IF NOT EXISTS public.admin_settings (
+  key TEXT PRIMARY KEY,
+  value_hash TEXT NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.admin_settings ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.admin_settings FROM anon;
+REVOKE ALL ON TABLE public.admin_settings FROM authenticated;
+GRANT ALL ON TABLE public.admin_settings TO service_role;
+

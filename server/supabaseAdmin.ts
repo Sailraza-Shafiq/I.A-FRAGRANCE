@@ -1134,3 +1134,55 @@ export async function deleteProductFromDatabase(productId: string): Promise<{
     storage: 'supabase',
   };
 }
+
+const ADMIN_PASSWORD_SETTING_KEY = 'admin_password_hash';
+
+export async function getStoredAdminPasswordHash(): Promise<string | null> {
+  if (!isSupabaseConfigured()) {
+    return null;
+  }
+  try {
+    const client = requireSupabaseAdminClient();
+    const {data, error} = await client
+      .from('admin_settings')
+      .select('value_hash')
+      .eq('key', ADMIN_PASSWORD_SETTING_KEY)
+      .maybeSingle();
+
+    if (error || !data?.value_hash) {
+      return null;
+    }
+    return String(data.value_hash);
+  } catch {
+    return null;
+  }
+}
+
+export async function saveStoredAdminPasswordHashIfUnclaimed(
+  valueHash: string
+): Promise<'saved' | 'already_claimed' | 'memory_only'> {
+  if (!isSupabaseConfigured()) {
+    return 'memory_only';
+  }
+  try {
+    const client = requireSupabaseAdminClient();
+    const {error} = await client.from('admin_settings').insert({
+      key: ADMIN_PASSWORD_SETTING_KEY,
+      value_hash: valueHash,
+    });
+
+    if (!error) {
+      return 'saved';
+    }
+    if (error.code === '23505') {
+      return 'already_claimed';
+    }
+    if (isMissingRelationOrColumn(error) || error.code === '42501') {
+      return 'memory_only';
+    }
+    return 'memory_only';
+  } catch {
+    return 'memory_only';
+  }
+}
+

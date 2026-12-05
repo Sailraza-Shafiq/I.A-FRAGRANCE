@@ -4,6 +4,7 @@ import {
   mapStoredProductToFragrance,
   type StoredProductDTO,
 } from '../data/fragrances';
+import {getAdminAuthHeaders, notifyAdminUnauthorizedIfNeeded} from './adminAuthService';
 
 export interface AdminProductRecord extends StoredProductDTO {
   image_storage_path: string | null;
@@ -12,12 +13,19 @@ export interface AdminProductRecord extends StoredProductDTO {
 }
 
 async function parseJsonResponse<T>(response: Response): Promise<T & {error?: string}> {
+  const contentType = (response.headers.get('content-type') || '').toLowerCase();
   const rawText = await response.text();
-  if (!rawText) {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
     return {} as T & {error?: string};
   }
+  if (contentType.includes('text/html') || /^<(?:!doctype|html)/i.test(trimmed)) {
+    return {
+      error: `API returned HTML instead of JSON (HTTP ${response.status}). Ensure /api/* routes reach the backend.`,
+    } as T & {error?: string};
+  }
   try {
-    return JSON.parse(rawText) as T & {error?: string};
+    return JSON.parse(trimmed) as T & {error?: string};
   } catch {
     return {} as T & {error?: string};
   }
@@ -43,10 +51,11 @@ export async function fetchStorefrontProducts(): Promise<FragranceProduct[]> {
 export async function fetchAdminProducts(): Promise<AdminProductRecord[]> {
   const response = await fetch('/api/admin/products', {
     method: 'GET',
-    headers: {Accept: 'application/json'},
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
     cache: 'no-store',
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await parseJsonResponse<{products?: AdminProductRecord[]}>(response);
   if (!response.ok || !Array.isArray(data.products)) {
     throw new Error(
@@ -54,21 +63,6 @@ export async function fetchAdminProducts(): Promise<AdminProductRecord[]> {
     );
   }
   return data.products;
-}
-
-function readFileAsDataUrl(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Failed to read the selected image file.'));
-      }
-    };
-    reader.onerror = () => reject(new Error('Failed to read the selected image file.'));
-    reader.readAsDataURL(file);
-  });
 }
 
 export async function uploadAdminProductImage(file: File): Promise<{
@@ -79,20 +73,21 @@ export async function uploadAdminProductImage(file: File): Promise<{
   if (!allowedTypes.has(file.type)) {
     throw new Error('Please upload a JPG, PNG, or WebP image file.');
   }
-  if (file.size > 5 * 1024 * 1024) {
-    throw new Error('Image file size must be 5 MB or smaller.');
+  if (file.size > 4.5 * 1024 * 1024) {
+    throw new Error('Image file size must be 4.5 MB or smaller for serverless upload.');
   }
 
-  const dataUrl = await readFileAsDataUrl(file);
+  // Send raw binary directly (avoids +33% base64 JSON expansion against serverless payload limits)
   const response = await fetch('/api/admin/products/upload-image', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({
-      mimeType: file.type,
-      imageBase64: dataUrl,
+    headers: getAdminAuthHeaders({
+      'Content-Type': file.type,
+      Accept: 'application/json',
     }),
+    body: file,
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await parseJsonResponse<{publicUrl?: string; storagePath?: string}>(response);
   if (!response.ok || !data.publicUrl || !data.storagePath) {
     throw new Error(
@@ -116,10 +111,14 @@ export async function createAdminProduct(payload: {
 }): Promise<AdminProductRecord> {
   const response = await fetch('/api/admin/products', {
     method: 'POST',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }),
     body: JSON.stringify(payload),
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await parseJsonResponse<{product?: AdminProductRecord}>(response);
   if (!response.ok || !data.product) {
     throw new Error(data.error || `Unable to add product (HTTP ${response.status}).`);
@@ -140,10 +139,14 @@ export async function updateAdminProduct(
 ): Promise<AdminProductRecord> {
   const response = await fetch(`/api/admin/products/${encodeURIComponent(productId)}`, {
     method: 'PATCH',
-    headers: {'Content-Type': 'application/json'},
+    headers: getAdminAuthHeaders({
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    }),
     body: JSON.stringify(payload),
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await parseJsonResponse<{product?: AdminProductRecord}>(response);
   if (!response.ok || !data.product) {
     throw new Error(data.error || `Unable to update product (HTTP ${response.status}).`);
@@ -154,8 +157,10 @@ export async function updateAdminProduct(
 export async function deleteAdminProduct(productId: string): Promise<string> {
   const response = await fetch(`/api/admin/products/${encodeURIComponent(productId)}`, {
     method: 'DELETE',
+    headers: getAdminAuthHeaders({Accept: 'application/json'}),
   });
 
+  notifyAdminUnauthorizedIfNeeded(response.status);
   const data = await parseJsonResponse<{deletedId?: string}>(response);
   if (!response.ok || !data.deletedId) {
     throw new Error(data.error || `Unable to delete product (HTTP ${response.status}).`);
